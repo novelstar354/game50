@@ -127,7 +127,8 @@ let selected=null;
 let dragging=null;
 let gameOver=false;
 let board;
-
+let cursor={x:0,y:7}; // 初期カーソル位置
+    
 const pieces={
 r:"♜",n:"♞",b:"♝",q:"♛",k:"♚",p:"♟",
 R:"♖",N:"♘",B:"♗",Q:"♕",K:"♔",P:"♙"
@@ -149,20 +150,31 @@ initBoard();
 
 function draw(){
   boardEl.innerHTML="";
+
   const checkPos=isKingInCheck(turn)?findKing(turn):null;
 
   for(let y=0;y<8;y++){
     for(let x=0;x<8;x++){
+
       const sq=document.createElement("div");
       sq.className="square "+((x+y)%2?"black":"white");
       sq.dataset.x=x;
       sq.dataset.y=y;
 
-      if(selected && selected.x===x && selected.y===y)
+      // 選択中マス
+      if(selected && selected.x===x && selected.y===y){
         sq.classList.add("active");
+      }
 
-      if(checkPos && checkPos.x===x && checkPos.y===y)
+      // チェック中のキング
+      if(checkPos && checkPos.x===x && checkPos.y===y){
         sq.classList.add("check");
+      }
+
+      // キーボードカーソル
+      if(cursor && cursor.x===x && cursor.y===y){
+        sq.style.boxShadow="0 0 25px yellow inset";
+      }
 
       const p=board[y][x];
       if(p){
@@ -172,40 +184,36 @@ function draw(){
         sq.appendChild(span);
       }
 
-      sq.addEventListener("pointerdown",startDrag);
-      sq.addEventListener("pointerup",endDrag);
       boardEl.appendChild(sq);
     }
   }
 }
 
-function startDrag(e){
+boardEl.addEventListener("pointerdown",e=>{
   if(gameOver) return;
-  const x=+e.currentTarget.dataset.x;
-  const y=+e.currentTarget.dataset.y;
+
+  const sq=e.target.closest(".square");
+  if(!sq) return;
+
+  const x=+sq.dataset.x;
+  const y=+sq.dataset.y;
   const piece=board[y][x];
-  if(piece && correctTurn(piece)){
-    dragging={x,y};
-    selected={x,y};
-    draw();
-  }
-}
 
-function endDrag(e){
-  if(!dragging) return;
-  const x=+e.currentTarget.dataset.x;
-  const y=+e.currentTarget.dataset.y;
-
-  if(move(dragging.x,dragging.y,x,y)){
-    turn=turn==="white"?"black":"white";
-    checkGameState();
-    if(navigator.vibrate) navigator.vibrate(30);
+  if(!selected){
+    if(piece && correctTurn(piece)){
+      selected={x,y};
+    }
+  }else{
+    if(move(selected.x,selected.y,x,y)){
+      turn=turn==="white"?"black":"white";
+      checkGameState();
+      if(navigator.vibrate) navigator.vibrate(30);
+    }
+    selected=null;
   }
 
-  dragging=null;
-  selected=null;
   draw();
-}
+});
 
 function correctTurn(p){
   return turn==="white"
@@ -218,6 +226,9 @@ function move(sx,sy,dx,dy){
   board[dy][dx]=board[sy][sx];
   board[sy][sx]="";
   return true;
+    // promotion
+if(board[dy][dx]==="P" && dy===0) board[dy][dx]="Q";
+if(board[dy][dx]==="p" && dy===7) board[dy][dx]="q";
 }
 
 function isLegalMove(sx,sy,dx,dy){
@@ -246,10 +257,23 @@ function basicRule(piece,sx,sy,dx,dy){
   const dir=piece===piece.toUpperCase()?-1:1;
 
   switch(piece.toLowerCase()){
-    case"p":
-      if(dx===sx && !board[dy][dx] && dy===sy+dir) return true;
-      if(dxA===1 && dy===sy+dir && board[dy][dx]) return true;
-      return false;
+    case "p":
+  // 1マス前進
+  if(dx===sx && !board[dy][dx] && dy===sy+dir)
+    return true;
+
+  // 2マス前進（初期位置）
+  if(dx===sx && !board[dy][dx] &&
+     ((sy===6 && piece==="P") || (sy===1 && piece==="p")) &&
+     dy===sy+dir*2 &&
+     !board[sy+dir][sx])
+    return true;
+
+  // 斜め取り
+  if(dxA===1 && dy===sy+dir && board[dy][dx])
+    return true;
+
+  return false;
     case"r": return (sx===dx||sy===dy)&&pathClear(sx,sy,dx,dy);
     case"b": return dxA===dyA&&pathClear(sx,sy,dx,dy);
     case"q": return (sx===dx||sy===dy||dxA===dyA)&&pathClear(sx,sy,dx,dy);
@@ -282,7 +306,7 @@ function isKingInCheck(color){
   for(let y=0;y<8;y++)
     for(let x=0;x<8;x++){
       const p=board[y][x];
-      if(p && !correctTurn(p)){
+      if(p && sameColor(p,board[king.y][king.x])===false){
         if(basicRule(p,x,y,king.x,king.y))
           if(pathClear(x,y,king.x,king.y)||p.toLowerCase()==="n")
             return true;
@@ -337,9 +361,59 @@ function restart(){
 }
 
 document.addEventListener("keydown",e=>{
-  if(e.key==="r") restart();
-});
+  if(gameOver) return;
 
+  switch(e.key){
+
+    case "ArrowUp":
+      cursor.y=Math.max(0,cursor.y-1);
+      break;
+
+    case "ArrowDown":
+      cursor.y=Math.min(7,cursor.y+1);
+      break;
+
+    case "ArrowLeft":
+      cursor.x=Math.max(0,cursor.x-1);
+      break;
+
+    case "ArrowRight":
+      cursor.x=Math.min(7,cursor.x+1);
+      break;
+
+    case "Enter":
+    case " ":
+      handleKeyboardSelect();
+      break;
+
+    case "Escape":
+      selected=null;
+      break;
+
+    case "r":
+    case "R":
+      restart();
+      break;
+  }
+
+  draw();
+});
+function handleKeyboardSelect(){
+  const piece=board[cursor.y][cursor.x];
+
+  if(!selected){
+    if(piece && correctTurn(piece)){
+      selected={x:cursor.x,y:cursor.y};
+    }
+  }else{
+    if(move(selected.x,selected.y,cursor.x,cursor.y)){
+      turn=turn==="white"?"black":"white";
+      checkGameState();
+      if(navigator.vibrate) navigator.vibrate(30);
+    }
+    selected=null;
+  }
+}
 draw();
 </script>
 </body>
