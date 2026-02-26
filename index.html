@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Neon Glass Chess</title>
+<link rel="icon" href="https://png.pngtree.com/png-vector/20191026/ourmid/pngtree-chess-icon-for-your-project-png-image_1870967.jpg" sizes="16×16" type="image/png" /> 
+<style>
+:root{
+  --boardSize:min(85vmin,720px);
+}
+
+body{
+  margin:0;
+  background:radial-gradient(circle at center,#081020,#000);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  font-family:sans-serif;
+  color:white;
+  overflow:hidden;
+}
+
+h1{
+  margin:10px 0;
+  text-shadow:0 0 20px cyan;
+  font-size:clamp(18px,3vw,30px);
+}
+
+#board{
+  width:var(--boardSize);
+  height:var(--boardSize);
+  display:grid;
+  grid-template-columns:repeat(8,1fr);
+  grid-template-rows:repeat(8,1fr);
+  box-shadow:0 0 40px cyan;
+  user-select:none;
+}
+
+.square{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:clamp(24px,4vw,48px);
+  transition:.15s;
+}
+
+.white{
+  background:rgba(255,255,255,.07);
+  backdrop-filter:blur(6px);
+}
+.black{
+  background:rgba(0,255,255,.07);
+  backdrop-filter:blur(6px);
+}
+
+.square:hover{
+  box-shadow:0 0 20px cyan inset;
+  cursor:pointer;
+}
+
+.square.active{
+  box-shadow:0 0 30px cyan inset,0 0 20px cyan;
+}
+
+.square.check{
+  box-shadow:0 0 30px red inset,0 0 20px red;
+}
+
+.piece{
+  color:rgba(0,200,255,.9);
+  text-shadow:
+    0 0 10px cyan,
+    0 0 25px cyan,
+    0 0 50px rgba(0,255,255,.7);
+  pointer-events:none;
+}
+
+#status{
+  margin:8px;
+  font-size:clamp(14px,2.5vw,20px);
+  text-shadow:0 0 10px cyan;
+}
+
+#overlay{
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,.9);
+  display:none;
+  align-items:center;
+  justify-content:center;
+  flex-direction:column;
+  font-size:clamp(20px,4vw,32px);
+}
+
+button{
+  margin-top:20px;
+  padding:10px 25px;
+  font-size:18px;
+  background:black;
+  color:cyan;
+  border:1px solid cyan;
+  box-shadow:0 0 15px cyan;
+  cursor:pointer;
+}
+</style>
+</head>
+<body>
+
+<h1>Neon Glass Chess</h1>
+<div id="status">Turn: White</div>
+<div id="board"></div>
+
+<div id="overlay">
+  <div id="result"></div>
+  <button onclick="restart()">Restart</button>
+</div>
+
+<script>
+const boardEl=document.getElementById("board");
+const statusEl=document.getElementById("status");
+const overlay=document.getElementById("overlay");
+const resultEl=document.getElementById("result");
+
+let turn="white";
+let selected=null;
+let dragging=null;
+let gameOver=false;
+let board;
+
+const pieces={
+r:"♜",n:"♞",b:"♝",q:"♛",k:"♚",p:"♟",
+R:"♖",N:"♘",B:"♗",Q:"♕",K:"♔",P:"♙"
+};
+
+function initBoard(){
+board=[
+["r","n","b","q","k","b","n","r"],
+["p","p","p","p","p","p","p","p"],
+["","","","","","","",""],
+["","","","","","","",""],
+["","","","","","","",""],
+["","","","","","","",""],
+["P","P","P","P","P","P","P","P"],
+["R","N","B","Q","K","B","N","R"]
+];
+}
+initBoard();
+
+function draw(){
+  boardEl.innerHTML="";
+  const checkPos=isKingInCheck(turn)?findKing(turn):null;
+
+  for(let y=0;y<8;y++){
+    for(let x=0;x<8;x++){
+      const sq=document.createElement("div");
+      sq.className="square "+((x+y)%2?"black":"white");
+      sq.dataset.x=x;
+      sq.dataset.y=y;
+
+      if(selected && selected.x===x && selected.y===y)
+        sq.classList.add("active");
+
+      if(checkPos && checkPos.x===x && checkPos.y===y)
+        sq.classList.add("check");
+
+      const p=board[y][x];
+      if(p){
+        const span=document.createElement("span");
+        span.textContent=pieces[p];
+        span.className="piece";
+        sq.appendChild(span);
+      }
+
+      sq.addEventListener("pointerdown",startDrag);
+      sq.addEventListener("pointerup",endDrag);
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+function startDrag(e){
+  if(gameOver) return;
+  const x=+e.currentTarget.dataset.x;
+  const y=+e.currentTarget.dataset.y;
+  const piece=board[y][x];
+  if(piece && correctTurn(piece)){
+    dragging={x,y};
+    selected={x,y};
+    draw();
+  }
+}
+
+function endDrag(e){
+  if(!dragging) return;
+  const x=+e.currentTarget.dataset.x;
+  const y=+e.currentTarget.dataset.y;
+
+  if(move(dragging.x,dragging.y,x,y)){
+    turn=turn==="white"?"black":"white";
+    checkGameState();
+    if(navigator.vibrate) navigator.vibrate(30);
+  }
+
+  dragging=null;
+  selected=null;
+  draw();
+}
+
+function correctTurn(p){
+  return turn==="white"
+    ? p===p.toUpperCase()
+    : p===p.toLowerCase();
+}
+
+function move(sx,sy,dx,dy){
+  if(!isLegalMove(sx,sy,dx,dy)) return false;
+  board[dy][dx]=board[sy][sx];
+  board[sy][sx]="";
+  return true;
+}
+
+function isLegalMove(sx,sy,dx,dy){
+  const piece=board[sy][sx];
+  const target=board[dy][dx];
+  if(target && sameColor(piece,target)) return false;
+  if(!basicRule(piece,sx,sy,dx,dy)) return false;
+
+  const backup=board[dy][dx];
+  board[dy][dx]=piece;
+  board[sy][sx]="";
+  const illegal=isKingInCheck(turn);
+  board[sy][sx]=piece;
+  board[dy][dx]=backup;
+
+  return !illegal;
+}
+
+function sameColor(a,b){
+  return (a===a.toUpperCase())===(b===b.toUpperCase());
+}
+
+function basicRule(piece,sx,sy,dx,dy){
+  const dxA=Math.abs(dx-sx);
+  const dyA=Math.abs(dy-sy);
+  const dir=piece===piece.toUpperCase()?-1:1;
+
+  switch(piece.toLowerCase()){
+    case"p":
+      if(dx===sx && !board[dy][dx] && dy===sy+dir) return true;
+      if(dxA===1 && dy===sy+dir && board[dy][dx]) return true;
+      return false;
+    case"r": return (sx===dx||sy===dy)&&pathClear(sx,sy,dx,dy);
+    case"b": return dxA===dyA&&pathClear(sx,sy,dx,dy);
+    case"q": return (sx===dx||sy===dy||dxA===dyA)&&pathClear(sx,sy,dx,dy);
+    case"n": return (dxA===2&&dyA===1)||(dxA===1&&dyA===2);
+    case"k": return dxA<=1&&dyA<=1;
+  }
+  return false;
+}
+
+function pathClear(sx,sy,dx,dy){
+  const stepX=Math.sign(dx-sx);
+  const stepY=Math.sign(dy-sy);
+  let x=sx+stepX,y=sy+stepY;
+  while(x!==dx||y!==dy){
+    if(board[y][x]) return false;
+    x+=stepX;y+=stepY;
+  }
+  return true;
+}
+
+function findKing(color){
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++)
+      if(board[y][x]===(color==="white"?"K":"k"))
+        return{x,y};
+}
+
+function isKingInCheck(color){
+  const king=findKing(color);
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++){
+      const p=board[y][x];
+      if(p && !correctTurn(p)){
+        if(basicRule(p,x,y,king.x,king.y))
+          if(pathClear(x,y,king.x,king.y)||p.toLowerCase()==="n")
+            return true;
+      }
+    }
+  return false;
+}
+
+function hasLegalMoves(color){
+  for(let y=0;y<8;y++)
+    for(let x=0;x<8;x++){
+      const p=board[y][x];
+      if(p && (color==="white"?p===p.toUpperCase():p===p.toLowerCase())){
+        for(let yy=0;yy<8;yy++)
+          for(let xx=0;xx<8;xx++)
+            if(isLegalMove(x,y,xx,yy))
+              return true;
+      }
+    }
+  return false;
+}
+
+function checkGameState(){
+  if(isKingInCheck(turn)){
+    if(!hasLegalMoves(turn)){
+      endGame((turn==="white"?"Black":"White")+" wins by Checkmate");
+    }else{
+      statusEl.textContent="CHECK!";
+    }
+  }else{
+    if(!hasLegalMoves(turn)){
+      endGame("Stalemate");
+    }else{
+      statusEl.textContent="Turn: "+turn;
+    }
+  }
+}
+
+function endGame(text){
+  gameOver=true;
+  resultEl.textContent=text;
+  overlay.style.display="flex";
+}
+
+function restart(){
+  initBoard();
+  turn="white";
+  gameOver=false;
+  overlay.style.display="none";
+  statusEl.textContent="Turn: White";
+  draw();
+}
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="r") restart();
+});
+
+draw();
+</script>
+</body>
+</html>
