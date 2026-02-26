@@ -128,7 +128,23 @@ let dragging=null;
 let gameOver=false;
 let board;
 let cursor={x:0,y:7}; // 初期カーソル位置
-    
+let enPassantTarget=null;
+let castling = {
+  whiteKingMoved:false,
+  blackKingMoved:false,
+  whiteRookLeftMoved:false,
+  whiteRookRightMoved:false,
+  blackRookLeftMoved:false,
+  blackRookRightMoved:false
+};
+castling={
+  whiteKingMoved:false,
+  blackKingMoved:false,
+  whiteRookLeftMoved:false,
+  whiteRookRightMoved:false,
+  blackRookLeftMoved:false,
+  blackRookRightMoved:false
+};
 const pieces={
 r:"♜",n:"♞",b:"♝",q:"♛",k:"♚",p:"♟",
 R:"♖",N:"♘",B:"♗",Q:"♕",K:"♔",P:"♙"
@@ -149,9 +165,12 @@ board=[
 initBoard();
 
 function draw(){
+
   boardEl.innerHTML="";
 
-  const checkPos=isKingInCheck(turn)?findKing(turn):null;
+  const checkPos = isKingInCheck(turn)
+      ? findKing(turn)
+      : null;
 
   for(let y=0;y<8;y++){
     for(let x=0;x<8;x++){
@@ -161,18 +180,30 @@ function draw(){
       sq.dataset.x=x;
       sq.dataset.y=y;
 
-      // 選択中マス
-      if(selected && selected.x===x && selected.y===y){
+      // ===== 選択中 =====
+      if(selected &&
+         selected.x===x &&
+         selected.y===y){
         sq.classList.add("active");
       }
 
-      // チェック中のキング
-      if(checkPos && checkPos.x===x && checkPos.y===y){
+      // ===== 合法手ハイライト =====
+      if(selected &&
+         isLegalMove(selected.x,selected.y,x,y)){
+        sq.style.boxShadow="0 0 25px cyan inset";
+      }
+
+      // ===== チェック中キング =====
+      if(checkPos &&
+         checkPos.x===x &&
+         checkPos.y===y){
         sq.classList.add("check");
       }
 
-      // キーボードカーソル
-      if(cursor && cursor.x===x && cursor.y===y){
+      // ===== キーボードカーソル =====
+      if(cursor &&
+         cursor.x===x &&
+         cursor.y===y){
         sq.style.boxShadow="0 0 25px yellow inset";
       }
 
@@ -223,12 +254,17 @@ function correctTurn(p){
 
 function move(sx,sy,dx,dy){
   if(!isLegalMove(sx,sy,dx,dy)) return false;
-  board[dy][dx]=board[sy][sx];
-  board[sy][sx]="";
+
+  const piece = board[sy][sx];
+
+  board[dy][dx] = piece;
+  board[sy][sx] = "";
+
+  // ===== Promotion =====
+  if(piece === "P" && dy === 0) board[dy][dx] = "Q";
+  if(piece === "p" && dy === 7) board[dy][dx] = "q";
+
   return true;
-    // promotion
-if(board[dy][dx]==="P" && dy===0) board[dy][dx]="Q";
-if(board[dy][dx]==="p" && dy===7) board[dy][dx]="q";
 }
 
 function isLegalMove(sx,sy,dx,dy){
@@ -252,34 +288,122 @@ function sameColor(a,b){
 }
 
 function basicRule(piece,sx,sy,dx,dy){
-  const dxA=Math.abs(dx-sx);
-  const dyA=Math.abs(dy-sy);
-  const dir=piece===piece.toUpperCase()?-1:1;
+
+  const dxA = Math.abs(dx-sx);
+  const dyA = Math.abs(dy-sy);
+  const dir = piece===piece.toUpperCase() ? -1 : 1;
 
   switch(piece.toLowerCase()){
+
+    // ======================
+    // ♟ Pawn
+    // ======================
     case "p":
-  // 1マス前進
-  if(dx===sx && !board[dy][dx] && dy===sy+dir)
-    return true;
 
-  // 2マス前進（初期位置）
-  if(dx===sx && !board[dy][dx] &&
-     ((sy===6 && piece==="P") || (sy===1 && piece==="p")) &&
-     dy===sy+dir*2 &&
-     !board[sy+dir][sx])
-    return true;
+      // 1マス前進
+      if(dx===sx && !board[dy][dx] && dy===sy+dir)
+        return true;
 
-  // 斜め取り
-  if(dxA===1 && dy===sy+dir && board[dy][dx])
-    return true;
+      // 2マス前進（初期位置）
+      if(dx===sx &&
+         !board[dy][dx] &&
+         ((piece==="P" && sy===6) || (piece==="p" && sy===1)) &&
+         dy===sy+dir*2 &&
+         !board[sy+dir][sx])
+         return true;
 
-  return false;
-    case"r": return (sx===dx||sy===dy)&&pathClear(sx,sy,dx,dy);
-    case"b": return dxA===dyA&&pathClear(sx,sy,dx,dy);
-    case"q": return (sx===dx||sy===dy||dxA===dyA)&&pathClear(sx,sy,dx,dy);
-    case"n": return (dxA===2&&dyA===1)||(dxA===1&&dyA===2);
-    case"k": return dxA<=1&&dyA<=1;
+      // 通常斜め取り
+      if(dxA===1 && dy===sy+dir && board[dy][dx])
+        return true;
+
+      // ===== En Passant =====
+      if(dxA===1 &&
+         dy===sy+dir &&
+         !board[dy][dx] &&
+         enPassantTarget &&
+         enPassantTarget.x===dx &&
+         enPassantTarget.y===sy)
+         return true;
+
+      return false;
+
+
+    // ======================
+    // ♜ Rook
+    // ======================
+    case "r":
+      return (sx===dx || sy===dy) && pathClear(sx,sy,dx,dy);
+
+
+    // ======================
+    // ♝ Bishop
+    // ======================
+    case "b":
+      return dxA===dyA && pathClear(sx,sy,dx,dy);
+
+
+    // ======================
+    // ♛ Queen
+    // ======================
+    case "q":
+      return (sx===dx || sy===dy || dxA===dyA)
+             && pathClear(sx,sy,dx,dy);
+
+
+    // ======================
+    // ♞ Knight
+    // ======================
+    case "n":
+      return (dxA===2 && dyA===1) ||
+             (dxA===1 && dyA===2);
+
+
+    // ======================
+    // ♚ King
+    // ======================
+    case "k":
+
+      // 通常1マス移動
+      if(dxA<=1 && dyA<=1)
+        return true;
+
+      // ===== Castling =====
+      if(dy===sy && dxA===2){
+
+        // White
+        if(piece==="K" && !castling.whiteKingMoved){
+
+          // King side
+          if(dx===6 &&
+             !castling.whiteRookRightMoved &&
+             !board[7][5] && !board[7][6])
+             return true;
+
+          // Queen side
+          if(dx===2 &&
+             !castling.whiteRookLeftMoved &&
+             !board[7][1] && !board[7][2] && !board[7][3])
+             return true;
+        }
+
+        // Black
+        if(piece==="k" && !castling.blackKingMoved){
+
+          if(dx===6 &&
+             !castling.blackRookRightMoved &&
+             !board[0][5] && !board[0][6])
+             return true;
+
+          if(dx===2 &&
+             !castling.blackRookLeftMoved &&
+             !board[0][1] && !board[0][2] && !board[0][3])
+             return true;
+        }
+      }
+
+      return false;
   }
+
   return false;
 }
 
@@ -302,16 +426,23 @@ function findKing(color){
 }
 
 function isKingInCheck(color){
-  const king=findKing(color);
-  for(let y=0;y<8;y++)
+  const king = findKing(color);
+  if(!king) return false; // ← これが重要（クラッシュ防止）
+
+  for(let y=0;y<8;y++){
     for(let x=0;x<8;x++){
-      const p=board[y][x];
-      if(p && sameColor(p,board[king.y][king.x])===false){
-        if(basicRule(p,x,y,king.x,king.y))
-          if(pathClear(x,y,king.x,king.y)||p.toLowerCase()==="n")
+      const p = board[y][x];
+      if(!p) continue;
+
+      if(color==="white" ? p===p.toLowerCase() : p===p.toUpperCase()){
+        if(basicRule(p,x,y,king.x,king.y)){
+          if(p.toLowerCase()==="n" || pathClear(x,y,king.x,king.y)){
             return true;
+          }
+        }
       }
     }
+  }
   return false;
 }
 
