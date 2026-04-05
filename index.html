@@ -18,7 +18,9 @@ body{
   align-items:center;
   font-family:sans-serif;
   color:white;
-  overflow:hidden;
+  overflow:auto;
+    user-select: none;
+  -webkit-user-select: none;
 }
 
 h1{
@@ -35,6 +37,12 @@ h1{
   grid-template-rows:repeat(8,1fr);
   box-shadow:0 0 40px cyan;
   user-select:none;
+}
+#board{
+  width:var(--boardSize);
+  height:var(--boardSize);
+  max-width:100%;
+  max-height:100%;
 }
 
 .square{
@@ -103,11 +111,36 @@ button{
   box-shadow:0 0 15px cyan;
   cursor:pointer;
 }
+#topbar{
+  display:flex;
+  gap:10px;
+  margin-bottom:10px;
+}
+
+
+#topbar button{
+  padding:8px 18px;
+  font-size:16px;
+  background:black;
+  color:cyan;
+  border:1px solid cyan;
+  box-shadow:0 0 10px cyan;
+  cursor:pointer;
+  transition:.2s;
+}
+
+#topbar button:hover{
+  box-shadow:0 0 20px cyan;
+  transform:scale(1.05);
+}
 </style>
 </head>
 <body>
 
 <h1>Neon Glass Chess</h1>
+<div id="topbar">
+  <button onclick="restart()">Restart</button>
+</div>
 <div id="status">Turn: White</div>
 <div id="board"></div>
 
@@ -129,6 +162,7 @@ let gameOver=false;
 let board;
 let cursor={x:0,y:7}; // 初期カーソル位置
 let enPassantTarget=null;
+let history = [];
 let castling = {
   whiteKingMoved:false,
   blackKingMoved:false,
@@ -163,7 +197,35 @@ board=[
 ];
 }
 initBoard();
+function saveGame(){
+  const data = {
+  board,
+  turn,
+  castling,
+  enPassantTarget,
+  cursor,
+  gameOver,
+  history // ←追加
+};
 
+  localStorage.setItem("neonChessSave", JSON.stringify(data));
+}
+function loadGame(){
+  const data = localStorage.getItem("neonChessSave");
+  if(!data) return false;
+
+  const parsed = JSON.parse(data);
+
+  board = parsed.board;
+  turn = parsed.turn;
+  castling = parsed.castling;
+  enPassantTarget = parsed.enPassantTarget;
+  cursor = parsed.cursor;
+  history = parsed.history || [];
+  gameOver = parsed.gameOver;
+statusEl.textContent = "Turn: " + turn;
+  return true;
+}
 function draw(){
 
   boardEl.innerHTML="";
@@ -238,6 +300,7 @@ boardEl.addEventListener("pointerdown",e=>{
     if(move(selected.x,selected.y,x,y)){
       turn=turn==="white"?"black":"white";
       checkGameState();
+      saveGame();
       if(navigator.vibrate) navigator.vibrate(30);
     }
     selected=null;
@@ -252,22 +315,102 @@ function correctTurn(p){
     : p===p.toLowerCase();
 }
 
-function move(sx,sy,dx,dy){
+
+function move(sx, sy, dx, dy){
   if(!isLegalMove(sx,sy,dx,dy)) return false;
 
   const piece = board[sy][sx];
+  const target = board[dy][dx];
 
+  // ======================
+  // アンパッサン処理（取る）
+  // ======================
+  if(piece.toLowerCase() === "p" &&
+     dx !== sx &&
+     !target){
+    board[sy][dx] = "";
+  }
+
+  // ======================
+  // キャスリング処理（ルーク移動）
+  // ======================
+  if(piece === "K"){
+    castling.whiteKingMoved = true;
+
+    if(dx === 6){ // 右
+      board[7][5] = "R";
+      board[7][7] = "";
+    }
+    if(dx === 2){ // 左
+      board[7][3] = "R";
+      board[7][0] = "";
+    }
+  }
+
+  if(piece === "k"){
+    castling.blackKingMoved = true;
+
+    if(dx === 6){
+      board[0][5] = "r";
+      board[0][7] = "";
+    }
+    if(dx === 2){
+      board[0][3] = "r";
+      board[0][0] = "";
+    }
+  }
+
+  // ======================
+  // ルーク移動フラグ
+  // ======================
+  if(piece === "R"){
+    if(sx === 0 && sy === 7) castling.whiteRookLeftMoved = true;
+    if(sx === 7 && sy === 7) castling.whiteRookRightMoved = true;
+  }
+  if(piece === "r"){
+    if(sx === 0 && sy === 0) castling.blackRookLeftMoved = true;
+    if(sx === 7 && sy === 0) castling.blackRookRightMoved = true;
+  }
+
+  // ======================
+  // 実際の移動
+  // ======================
   board[dy][dx] = piece;
   board[sy][sx] = "";
 
-  // ===== Promotion =====
+  // ======================
+  // アンパッサン対象更新
+  // ======================
+  if(piece.toLowerCase() === "p" && Math.abs(dy - sy) === 2){
+    enPassantTarget = { x: dx, y: dy };
+  }else{
+    enPassantTarget = null;
+  }
+
+  // ======================
+  // Promotion（クイーン固定）
+  // ======================
   if(piece === "P" && dy === 0) board[dy][dx] = "Q";
   if(piece === "p" && dy === 7) board[dy][dx] = "q";
 
+    history.push({
+  from:{x:sx,y:sy},
+  to:{x:dx,y:dy},
+  piece:piece,
+  captured:target || null,
+  promotion:
+    (piece==="P" && dy===0) ? "Q" :
+    (piece==="p" && dy===7) ? "q" : null
+});
+  saveGame();
   return true;
 }
 
 function isLegalMove(sx,sy,dx,dy){
+    if(board[dy][dx] &&
+   (board[dy][dx] === "K" || board[dy][dx] === "k")){
+  return false;
+}
   const piece=board[sy][sx];
   const target=board[dy][dx];
   if(target && sameColor(piece,target)) return false;
@@ -363,43 +506,63 @@ function basicRule(piece,sx,sy,dx,dy){
     // ======================
     case "k":
 
-      // 通常1マス移動
-      if(dxA<=1 && dyA<=1)
-        return true;
+  // 通常1マス
+  if(dxA<=1 && dyA<=1) return true;
 
-      // ===== Castling =====
-      if(dy===sy && dxA===2){
+  // ===== Castling =====
+  if(dy===sy && dxA===2){
 
-        // White
-        if(piece==="K" && !castling.whiteKingMoved){
+    const isWhite = piece==="K";
 
-          // King side
-          if(dx===6 &&
-             !castling.whiteRookRightMoved &&
-             !board[7][5] && !board[7][6])
-             return true;
+    // 現在チェック中なら不可
+    if(isKingInCheck(isWhite?"white":"black")) return false;
 
-          // Queen side
-          if(dx===2 &&
-             !castling.whiteRookLeftMoved &&
-             !board[7][1] && !board[7][2] && !board[7][3])
-             return true;
-        }
+    // 通過マスチェック用関数
+    const throughSafe = (x)=>{
+      const tmp = board[sy][sx];
+      board[sy][sx] = "";
+      board[sy][x] = tmp;
+      const check = isKingInCheck(isWhite?"white":"black");
+      board[sy][x] = "";
+      board[sy][sx] = tmp;
+      return !check;
+    };
 
-        // Black
-        if(piece==="k" && !castling.blackKingMoved){
+    // ===== White =====
+    if(isWhite && !castling.whiteKingMoved){
 
-          if(dx===6 &&
-             !castling.blackRookRightMoved &&
-             !board[0][5] && !board[0][6])
-             return true;
+      // 右
+      if(dx===6 &&
+         !castling.whiteRookRightMoved &&
+         !board[7][5] && !board[7][6] &&
+         throughSafe(5) && throughSafe(6))
+         return true;
 
-          if(dx===2 &&
-             !castling.blackRookLeftMoved &&
-             !board[0][1] && !board[0][2] && !board[0][3])
-             return true;
-        }
-      }
+      // 左
+      if(dx===2 &&
+         !castling.whiteRookLeftMoved &&
+         !board[7][1] && !board[7][2] && !board[7][3] &&
+         throughSafe(3) && throughSafe(2))
+         return true;
+    }
+
+    // ===== Black =====
+    if(!isWhite && !castling.blackKingMoved){
+
+      if(dx===6 &&
+         !castling.blackRookRightMoved &&
+         !board[0][5] && !board[0][6] &&
+         throughSafe(5) && throughSafe(6))
+         return true;
+
+      if(dx===2 &&
+         !castling.blackRookLeftMoved &&
+         !board[0][1] && !board[0][2] && !board[0][3] &&
+         throughSafe(3) && throughSafe(2))
+         return true;
+    }
+  }
+
 
       return false;
   }
@@ -465,7 +628,7 @@ function checkGameState(){
     if(!hasLegalMoves(turn)){
       endGame((turn==="white"?"Black":"White")+" wins by Checkmate");
     }else{
-      statusEl.textContent="CHECK!";
+      statusEl.textContent = "Turn: " + turn + " (CHECK)";
     }
   }else{
     if(!hasLegalMoves(turn)){
@@ -483,11 +646,30 @@ function endGame(text){
 }
 
 function restart(){
+  if(!confirm("Are you really going to restart?")) return;
   initBoard();
   turn="white";
   gameOver=false;
+  selected=null;
+
+  castling = {
+    whiteKingMoved:false,
+    blackKingMoved:false,
+    whiteRookLeftMoved:false,
+    whiteRookRightMoved:false,
+    blackRookLeftMoved:false,
+    blackRookRightMoved:false
+  };
+
+  enPassantTarget = null;
+  history = []; // ←履歴もリセット
+
+  localStorage.removeItem("neonChessSave");
+
   overlay.style.display="none";
+
   statusEl.textContent="Turn: White";
+
   draw();
 }
 
@@ -540,12 +722,18 @@ function handleKeyboardSelect(){
     if(move(selected.x,selected.y,cursor.x,cursor.y)){
       turn=turn==="white"?"black":"white";
       checkGameState();
+      saveGame();
       if(navigator.vibrate) navigator.vibrate(30);
     }
     selected=null;
   }
 }
-draw();
+if(loadGame()){
+  draw();
+}else{
+  initBoard();
+  draw();
+}
 </script>
 </body>
 </html>
